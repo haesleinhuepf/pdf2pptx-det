@@ -8,7 +8,7 @@ Convert PDF files to PowerPoint presentations with one slide per page.
 python -m pip install .
 ```
 
-Requires Python 3.10 or later. The project uses permissively licensed
+Requires Python 3.11 or later. The project uses permissively licensed
 pdfplumber, pypdfium2/PDFium, and python-pptx.
 
 ## Usage

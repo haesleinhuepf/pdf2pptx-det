@@ -12,7 +12,7 @@ from pptx import Presentation
 from pdf2pptx_det import convert
 
 
-def make_pdf(path, text_render_mode=0):
+def make_pdf(path, text_render_mode=0, cropbox=b""):
     image = zlib.compress(bytes([255, 0, 0] * 4))
     content = (
         f"BT /F1 20 Tf {text_render_mode} Tr 30 150 Td (Hello PDF) Tj ET\n".encode()
@@ -21,7 +21,8 @@ def make_pdf(path, text_render_mode=0):
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 4 0 R >> /XObject << /Im0 5 0 R >> >> /Contents 6 0 R >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] " + cropbox
+        + b" /Resources << /Font << /F1 4 0 R >> /XObject << /Im0 5 0 R >> >> /Contents 6 0 R >>",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
         b"<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length "
         + str(len(image)).encode() + b" >>\nstream\n" + image + b"\nendstream",
@@ -69,6 +70,18 @@ class ConversionTests(unittest.TestCase):
         self.assertFalse(any(shape.has_text_frame for shape in shapes))
         with Image.open(BytesIO(shapes[0].image.blob)) as image:
             self.assertEqual(image.getpixel((100, 130))[:3], (255, 0, 0))
+
+    def test_cropbox_coordinates(self):
+        make_pdf(self.pdf, cropbox=b"/CropBox [20 30 180 170]")
+        convert(self.pdf, self.pptx, dpi=72)
+        presentation = Presentation(self.pptx)
+        self.assertEqual((presentation.slide_width.pt, presentation.slide_height.pt), (160, 140))
+        shapes = presentation.slides[0].shapes
+        text = next(shape for shape in shapes if shape.has_text_frame)
+        self.assertAlmostEqual(text.left.pt, 10)
+        with Image.open(BytesIO(shapes[0].image.blob)) as image:
+            self.assertEqual(image.size, (160, 140))
+            self.assertEqual(image.getpixel((80, 100))[:3], (255, 0, 0))
 
     def test_cli_and_invalid_input(self):
         result = subprocess.run(

@@ -9,7 +9,6 @@ description = "Convert PDF pages to PowerPoint slides"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "pdfplumber>=0.11.11,<0.12",
     "pypdfium2>=5.15.2,<6",
     "python-pptx>=1.0.2,<2",
 ]

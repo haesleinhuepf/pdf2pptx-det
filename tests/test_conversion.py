@@ -8,30 +8,40 @@ from pathlib import Path
 
 from PIL import Image
 from pptx import Presentation
+from pptx.enum.shapes import MSO_SHAPE_TYPE
 
 from pdf2pptx_det import convert
-from pdf2pptx_det.converter import _color
 
 
-def make_pdf(path, text_render_mode=0, cropbox=b"", media_box=b"[0 0 200 200]", clip=False):
-    image = zlib.compress(bytes([255, 0, 0] * 4))
+def make_pdf(path, text_render_mode=0, cropbox=b"", media_box=b"[0 0 200 200]", clip=False,
+             graphics=b"", resources=b"", annotation=False, text_scale=100, image_size=(2, 2)):
+    image = zlib.compress(bytes([255, 0, 0] * (image_size[0] * image_size[1])))
     content = (
         (b"q 30 140 30 20 re W n\n" if clip else b"")
-        + f"BT /F1 20 Tf {text_render_mode} Tr 30 150 Td (Hello PDF) Tj ET\n".encode()
+        + f"BT /F1 20 Tf {text_render_mode} Tr {text_scale} Tz 30 150 Td (Hello PDF) Tj ET\n".encode()
         + (b"Q\n" if clip else b"")
-        + b"q 40 0 0 40 80 50 cm /Im0 Do Q\n"
+        + b"q 40 0 0 40 80 50 cm /Im0 Do Q\n" + graphics
     )
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 >>",
         b"<< /Type /Page /Parent 2 0 R /MediaBox " + media_box + b" " + cropbox
-        + b" /Resources << /Font << /F1 4 0 R >> /XObject << /Im0 5 0 R >> >> /Contents 6 0 R >>",
+        + b" /Resources << /Font << /F1 4 0 R >> /XObject << /Im0 5 0 R >> " + resources
+        + b" >> /Contents 6 0 R " + (b"/Annots [8 0 R]" if annotation else b"") + b" >>",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-        b"<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length "
+        f"<< /Type /XObject /Subtype /Image /Width {image_size[0]} /Height {image_size[1]} ".encode()
+        + b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length "
         + str(len(image)).encode() + b" >>\nstream\n" + image + b"\nendstream",
         b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"endstream",
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 200] /Resources << >> >>",
     ]
+    if annotation:
+        appearance = b"0 1 0 rg 0 0 20 20 re f\n"
+        objects.extend([
+            b"<< /Type /Annot /Subtype /Square /Rect [130 30 150 50] /F 4 /AP << /N 9 0 R >> >>",
+            b"<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Resources << >> /Length "
+            + str(len(appearance)).encode() + b" >>\nstream\n" + appearance + b"endstream",
+        ])
     data = b"%PDF-1.4\n"
     offsets = []
     for number, obj in enumerate(objects, 1):
@@ -60,11 +70,11 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(presentation.slide_height.pt, 200)
         shapes = presentation.slides[0].shapes
         self.assertEqual(" ".join(s.text for s in shapes if s.has_text_frame), "Hello PDF")
-        picture = shapes[0]
+        picture = next(s for s in shapes if s.shape_type == MSO_SHAPE_TYPE.PICTURE)
+        self.assertEqual((picture.left.pt, picture.top.pt, picture.width.pt, picture.height.pt), (80, 110, 40, 40))
         with Image.open(BytesIO(picture.image.blob)) as image:
-            self.assertEqual(image.getpixel((100, 130))[:3], (255, 0, 0))
-            self.assertEqual(image.getpixel((35, 40))[:3], (255, 255, 255))
-        self.assertEqual(presentation.slides[1].shapes[0].left.pt, 50)
+            self.assertEqual(image.getpixel((0, 0))[:3], (255, 0, 0))
+        self.assertEqual(len(presentation.slides[1].shapes), 0)
 
     def test_invisible_text_is_not_made_visible(self):
         make_pdf(self.pdf, text_render_mode=3)
@@ -72,7 +82,7 @@ class ConversionTests(unittest.TestCase):
         shapes = Presentation(self.pptx).slides[0].shapes
         self.assertFalse(any(shape.has_text_frame for shape in shapes))
         with Image.open(BytesIO(shapes[0].image.blob)) as image:
-            self.assertEqual(image.getpixel((100, 130))[:3], (255, 0, 0))
+            self.assertEqual(image.getpixel((0, 0))[:3], (255, 0, 0))
 
     def test_cropbox_coordinates(self):
         make_pdf(self.pdf, cropbox=b"/CropBox [20 30 180 170]")
@@ -81,16 +91,19 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual((presentation.slide_width.pt, presentation.slide_height.pt), (160, 140))
         shapes = presentation.slides[0].shapes
         text = next(shape for shape in shapes if shape.has_text_frame)
-        self.assertAlmostEqual(text.left.pt, 10)
-        with Image.open(BytesIO(shapes[0].image.blob)) as image:
-            self.assertEqual(image.size, (160, 140))
-            self.assertEqual(image.getpixel((80, 100))[:3], (255, 0, 0))
+        self.assertAlmostEqual(text.left.pt, 11.54, places=1)
+        picture = next(s for s in shapes if s.shape_type == MSO_SHAPE_TYPE.PICTURE)
+        self.assertEqual((picture.left.pt, picture.top.pt), (60, 80))
 
     def test_clipped_text_remains_in_picture(self):
         make_pdf(self.pdf, clip=True)
         convert(self.pdf, self.pptx, dpi=72)
         shapes = Presentation(self.pptx).slides[0].shapes
         self.assertFalse(any(shape.has_text_frame for shape in shapes))
+        picture = shapes[0]
+        self.assertLess(picture.width.pt, 40)
+        with Image.open(BytesIO(picture.image.blob)) as image:
+            self.assertIsNotNone(image.getchannel("A").getbbox())
 
     def test_cropbox_outside_media_box(self):
         make_pdf(self.pdf, cropbox=b"/CropBox [-10 -10 180 170]")
@@ -110,12 +123,103 @@ class ConversionTests(unittest.TestCase):
         convert(self.pdf, self.pptx, dpi=72)
         shapes = Presentation(self.pptx).slides[0].shapes
         self.assertFalse(any(shape.has_text_frame for shape in shapes))
-        with Image.open(BytesIO(shapes[0].image.blob)) as image:
-            self.assertEqual(image.size, (140, 170))
+        self.assertTrue(all(shape.width.pt < 140 and shape.height.pt < 170 for shape in shapes))
 
-    def test_unsupported_colors_are_not_treated_as_rgb(self):
-        self.assertIsNone(_color(("pattern",)))
-        self.assertIsNone(_color((0, 0, 0, 1)))
+    def test_native_shapes_and_paint_order(self):
+        make_pdf(self.pdf, graphics=(
+            b"0 1 0 rg 10 20 30 40 re f\n"
+            b"0 0 1 RG 2 w 15 100 m 90 100 l S\n"
+            b"1 0 0 rg 50 20 m 70 20 l 60 40 l h f\n"
+        ))
+        convert(self.pdf, self.pptx, dpi=72)
+        shapes = Presentation(self.pptx).slides[0].shapes
+        self.assertEqual([s.shape_type for s in shapes], [
+            MSO_SHAPE_TYPE.TEXT_BOX, MSO_SHAPE_TYPE.PICTURE, MSO_SHAPE_TYPE.AUTO_SHAPE,
+            MSO_SHAPE_TYPE.LINE, MSO_SHAPE_TYPE.FREEFORM,
+        ])
+        rect, line, triangle = shapes[2], shapes[3], shapes[4]
+        self.assertEqual((rect.left.pt, rect.top.pt, rect.width.pt, rect.height.pt), (10, 140, 30, 40))
+        self.assertEqual(str(rect.fill.fore_color.rgb), "00FF00")
+        self.assertEqual(str(line.line.color.rgb), "0000FF")
+        self.assertEqual(line.line.width.pt, 2)
+        self.assertEqual(str(triangle.fill.fore_color.rgb), "FF0000")
+
+    def test_transformed_paths_and_curves(self):
+        make_pdf(self.pdf, graphics=(
+            b"q 2 0 0 2 10 5 cm 1 0 0 rg 10 20 30 40 re f Q\n"
+            b"0 0 0 RG 10 70 m 30 120 70 120 90 70 c S\n"
+        ))
+        convert(self.pdf, self.pptx, dpi=72)
+        shapes = Presentation(self.pptx).slides[0].shapes
+        rect, curve = shapes[2], shapes[3]
+        self.assertEqual((rect.left.pt, rect.top.pt, rect.width.pt, rect.height.pt), (30, 75, 60, 80))
+        self.assertEqual(curve.shape_type, MSO_SHAPE_TYPE.FREEFORM)
+        self.assertGreater(len(curve.element.xpath(".//a:lnTo")), 2)
+
+    def test_dashed_path_rasterized_separately(self):
+        make_pdf(self.pdf, graphics=b"[4 3] 0 d 0 0 0 RG 3 w 10 20 m 90 20 l S\n")
+        convert(self.pdf, self.pptx, dpi=144)
+        shapes = Presentation(self.pptx).slides[0].shapes
+        self.assertEqual(shapes[-1].shape_type, MSO_SHAPE_TYPE.PICTURE)
+        self.assertLess(shapes[-1].width.pt, 100)
+        self.assertLess(shapes[-1].height.pt, 10)
+        with Image.open(BytesIO(shapes[-1].image.blob)) as image:
+            self.assertGreater(image.getchannel("A").getextrema()[1], 0)
+
+    def test_text_clipping_preserves_affected_graphics(self):
+        make_pdf(self.pdf, text_render_mode=7, graphics=b"1 0 0 rg 0 0 200 200 re f\n")
+        convert(self.pdf, self.pptx, dpi=72)
+        shapes = Presentation(self.pptx).slides[0].shapes
+        self.assertEqual(len(shapes), 1)
+        with Image.open(BytesIO(shapes[0].image.blob)) as image:
+            self.assertEqual(image.getpixel((10, 10))[:3], (255, 255, 255))
+
+    def test_blending_preserves_backdrop(self):
+        make_pdf(self.pdf, resources=b"/ExtGState << /M << /BM /Multiply >> >>", graphics=(
+            b"1 0 0 rg 10 10 100 100 re f /M gs 0 0 1 rg 10 10 100 100 re f\n"
+        ))
+        convert(self.pdf, self.pptx, dpi=72)
+        shapes = Presentation(self.pptx).slides[0].shapes
+        self.assertEqual(len(shapes), 1)
+        with Image.open(BytesIO(shapes[0].image.blob)) as image:
+            self.assertEqual(image.getpixel((20, 180))[:3], (0, 0, 0))
+
+    def test_annotation_is_preserved_as_separate_picture(self):
+        make_pdf(self.pdf, annotation=True)
+        convert(self.pdf, self.pptx, dpi=72)
+        shapes = Presentation(self.pptx).slides[0].shapes
+        self.assertEqual(shapes[-1].shape_type, MSO_SHAPE_TYPE.PICTURE)
+        self.assertEqual((shapes[-1].left.pt, shapes[-1].top.pt), (130, 150))
+        with Image.open(BytesIO(shapes[-1].image.blob)) as image:
+            self.assertEqual(image.getpixel((10, 10))[:3], (0, 255, 0))
+
+    def test_horizontally_scaled_text_is_rasterized(self):
+        make_pdf(self.pdf, text_scale=50)
+        convert(self.pdf, self.pptx, dpi=72)
+        shapes = Presentation(self.pptx).slides[0].shapes
+        self.assertFalse(any(shape.has_text_frame for shape in shapes))
+        self.assertEqual(shapes[0].shape_type, MSO_SHAPE_TYPE.PICTURE)
+
+    def test_stretched_image_rasterization_is_bounded(self):
+        make_pdf(self.pdf, image_size=(10000, 1))
+        convert(self.pdf, self.pptx, dpi=144)
+        shapes = Presentation(self.pptx).slides[0].shapes
+        picture = next(s for s in shapes if s.shape_type == MSO_SHAPE_TYPE.PICTURE)
+        with Image.open(BytesIO(picture.image.blob)) as image:
+            self.assertLessEqual(max(image.size), 80)
+
+    def test_many_complex_objects_use_one_fallback(self):
+        make_pdf(self.pdf, graphics=b"[4 3] 0 d\n" + b"0 0 m 100 100 l S\n" * 120)
+        convert(self.pdf, self.pptx, dpi=72)
+        shapes = Presentation(self.pptx).slides[0].shapes
+        self.assertEqual(len(shapes), 1)
+        self.assertEqual(shapes[0].shape_type, MSO_SHAPE_TYPE.PICTURE)
+
+    def test_many_simple_paths_remain_editable(self):
+        make_pdf(self.pdf, graphics=b"10 10 m 100 100 l S\n" * 120)
+        convert(self.pdf, self.pptx, dpi=72)
+        shapes = Presentation(self.pptx).slides[0].shapes
+        self.assertEqual(sum(shape.shape_type == MSO_SHAPE_TYPE.LINE for shape in shapes), 120)
 
     def test_cli_and_invalid_input(self):
         result = subprocess.run(

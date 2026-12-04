@@ -35,6 +35,9 @@ limits may require scaling or padding unusually large or small pages. Lines,
 rectangles and other paths are converted to editable PowerPoint shapes,
 and images are placed as individual pictures. Extractable horizontal text is
 recreated as editable text boxes in PDF paint order.
+The slide background is inherited from its layout; a white, un-stroked
+rectangle covering the page is omitted when it is the first PDF object.
+Other white shapes remain part of the slide.
 
 Complex objects, such as clipped or rotated text, dashed or clipped paths,
 form objects and objects on rotated pages, are rendered individually as

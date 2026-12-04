@@ -30,6 +30,50 @@ def _point(x, y, bbox, left, top, scale):
     return left + (x - bbox[0]) * scale, top + (bbox[3] - y) * scale
 
 
+def _white_page_rectangle(obj, bbox):
+    if obj.type != raw.FPDF_PAGEOBJ_PATH or _clipped(obj):
+        return False
+    fill, stroke = ctypes.c_int(), ctypes.c_int()
+    if not raw.FPDFPath_GetDrawMode(obj, ctypes.byref(fill), ctypes.byref(stroke)):
+        return False
+    if not fill.value or stroke.value or _rgba(obj, raw.FPDFPageObj_GetFillColor) != (255, 255, 255, 255):
+        return False
+    count = raw.FPDFPath_CountSegments(obj)
+    if count not in (4, 5):
+        return False
+    matrix = obj.get_matrix()
+    points = []
+    closed = False
+    for i in range(count):
+        segment = raw.FPDFPath_GetPathSegment(obj, i)
+        expected = raw.FPDF_SEGMENT_MOVETO if i == 0 else raw.FPDF_SEGMENT_LINETO
+        if raw.FPDFPathSegment_GetType(segment) != expected:
+            return False
+        x, y = ctypes.c_float(), ctypes.c_float()
+        if not raw.FPDFPathSegment_GetPoint(segment, ctypes.byref(x), ctypes.byref(y)):
+            return False
+        points.append(matrix.on_point(x.value, y.value))
+        closed = bool(raw.FPDFPathSegment_GetClose(segment))
+    if count == 5 and points[-1] == points[0]:
+        points.pop()
+        closed = True
+    x0, y0 = min(x for x, _ in points), min(y for _, y in points)
+    x1, y1 = max(x for x, _ in points), max(y for _, y in points)
+    corners = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+    return (
+        closed and len(points) == 4
+        and x0 <= bbox[0] + 0.01 and y0 <= bbox[1] + 0.01
+        and x1 >= bbox[2] - 0.01 and y1 >= bbox[3] - 0.01
+        and all(any(abs(x - cx) < 0.01 and abs(y - cy) < 0.01 for cx, cy in corners) for x, y in points)
+        and len(set(points)) == 4
+        and all(
+            abs(points[i][0] - points[(i + 1) % 4][0]) < 0.01
+            or abs(points[i][1] - points[(i + 1) % 4][1]) < 0.01
+            for i in range(4)
+        )
+    )
+
+
 def _path(obj, slide, bbox, left, top, scale):
     fill, stroke = ctypes.c_int(), ctypes.c_int()
     if not raw.FPDFPath_GetDrawMode(obj, ctypes.byref(fill), ctypes.byref(stroke)):

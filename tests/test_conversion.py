@@ -14,10 +14,11 @@ from pdf2pptx_det import convert
 
 
 def make_pdf(path, text_render_mode=0, cropbox=b"", media_box=b"[0 0 200 200]", clip=False,
-             graphics=b"", resources=b"", annotation=False, text_scale=100, image_size=(2, 2)):
+             graphics=b"", resources=b"", annotation=False, text_scale=100, image_size=(2, 2),
+             prefix=b""):
     image = zlib.compress(bytes([255, 0, 0] * (image_size[0] * image_size[1])))
     content = (
-        (b"q 30 140 30 20 re W n\n" if clip else b"")
+        prefix + (b"q 30 140 30 20 re W n\n" if clip else b"")
         + f"BT /F1 20 Tf {text_render_mode} Tr {text_scale} Tz 30 150 Td (Hello PDF) Tj ET\n".encode()
         + (b"Q\n" if clip else b"")
         + b"q 40 0 0 40 80 50 cm /Im0 Do Q\n" + graphics
@@ -75,6 +76,51 @@ class ConversionTests(unittest.TestCase):
         with Image.open(BytesIO(picture.image.blob)) as image:
             self.assertEqual(image.getpixel((0, 0))[:3], (255, 0, 0))
         self.assertEqual(len(presentation.slides[1].shapes), 0)
+
+    def test_white_page_rectangle_is_not_added(self):
+        make_pdf(self.pdf, prefix=b"1 1 1 rg 0 0 200 200 re f\n")
+        convert(self.pdf, self.pptx, dpi=72)
+        presentation = Presentation(self.pptx)
+        self.assertEqual(
+            [shape.shape_type for shape in presentation.slides[0].shapes],
+            [MSO_SHAPE_TYPE.TEXT_BOX, MSO_SHAPE_TYPE.PICTURE],
+        )
+        for slide in presentation.slides:
+            self.assertFalse(slide._element.xpath("./p:cSld/p:bg"))
+
+    def test_meaningful_white_shapes_are_preserved(self):
+        make_pdf(self.pdf, graphics=(
+            b"1 1 1 rg 10 20 30 40 re f\n"
+            b"1 1 1 rg 0 0 200 200 re f\n"
+        ))
+        convert(self.pdf, self.pptx, dpi=72)
+        shapes = Presentation(self.pptx).slides[0].shapes
+        self.assertEqual(len(shapes), 4)
+        self.assertEqual([str(shape.fill.fore_color.rgb) for shape in list(shapes)[2:]], ["FFFFFF", "FFFFFF"])
+
+    def test_white_rectangle_covering_cropped_page_is_not_added(self):
+        make_pdf(self.pdf, cropbox=b"/CropBox [20 30 180 170]", prefix=b"1 1 1 rg 0 0 200 200 re f\n")
+        convert(self.pdf, self.pptx, dpi=72)
+        shapes = Presentation(self.pptx).slides[0].shapes
+        self.assertEqual([shape.shape_type for shape in shapes], [MSO_SHAPE_TYPE.TEXT_BOX, MSO_SHAPE_TYPE.PICTURE])
+
+    def test_white_rectangle_with_inset_is_preserved(self):
+        make_pdf(self.pdf, prefix=b"1 1 1 rg 1 1 198 198 re f\n")
+        convert(self.pdf, self.pptx, dpi=72)
+        shapes = Presentation(self.pptx).slides[0].shapes
+        self.assertEqual(shapes[0].shape_type, MSO_SHAPE_TYPE.AUTO_SHAPE)
+
+    def test_stroked_white_page_rectangle_is_preserved(self):
+        make_pdf(self.pdf, prefix=b"1 1 1 rg 0 0 0 RG 0 0 200 200 re B\n")
+        convert(self.pdf, self.pptx, dpi=72)
+        shapes = Presentation(self.pptx).slides[0].shapes
+        self.assertEqual(len(shapes), 3)
+
+    def test_white_triangle_covering_page_bounds_is_preserved(self):
+        make_pdf(self.pdf, prefix=b"1 1 1 rg 0 0 m 200 0 l 0 200 l h f\n")
+        convert(self.pdf, self.pptx, dpi=72)
+        shapes = Presentation(self.pptx).slides[0].shapes
+        self.assertEqual(shapes[0].shape_type, MSO_SHAPE_TYPE.FREEFORM)
 
     def test_invisible_text_is_not_made_visible(self):
         make_pdf(self.pdf, text_render_mode=3)

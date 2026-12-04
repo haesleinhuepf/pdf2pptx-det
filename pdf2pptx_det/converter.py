@@ -8,7 +8,10 @@ from pptx.dml.color import RGBColor
 from pptx.enum.text import MSO_AUTO_SIZE
 from pptx.util import Pt
 
-from .graphics import _add_rendered_page, _clipped, _image, _inside, _path, _point, _render_object, _rgba
+from .graphics import (
+    _add_rendered_page, _clipped, _image, _inside, _path, _point, _render_object, _rgba,
+    _white_page_rectangle,
+)
 
 
 def _complex_object(obj, bbox):
@@ -109,8 +112,6 @@ def convert(input_path, output_path, *, dpi=150):
                 left = (slide_width - width * scale) / 2
                 top = (slide_height - height * scale) / 2
                 slide = presentation.slides.add_slide(presentation.slide_layouts[6])
-                slide.background.fill.solid()
-                slide.background.fill.fore_color.rgb = RGBColor(255, 255, 255)
                 bbox = page.get_bbox()
                 textpage = page.get_textpage()
                 try:
@@ -136,6 +137,8 @@ def convert(input_path, output_path, *, dpi=150):
                         )
                         continue
                     for object_index, obj in enumerate(objects):
+                        if object_index == 0 and _white_page_rectangle(obj, bbox):
+                            continue
                         converted = False
                         if page.get_rotation() == 0:
                             if obj.type == raw.FPDF_PAGEOBJ_PATH:

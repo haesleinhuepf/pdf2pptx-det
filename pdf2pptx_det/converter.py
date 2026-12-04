@@ -11,13 +11,15 @@ from pptx.util import Pt
 
 
 def _color(value):
+    if value is None:
+        return RGBColor(0, 0, 0)
     if isinstance(value, (int, float)):
         value = (value,)
     if not isinstance(value, (tuple, list)):
         return None
     if len(value) == 1:
         value = value * 3
-    if len(value) != 3:
+    if len(value) != 3 or not all(isinstance(component, (int, float)) for component in value):
         return None
     return RGBColor(*(round(max(0, min(1, component)) * 255) for component in value))
 
@@ -42,9 +44,9 @@ def convert(input_path, output_path, *, dpi=150):
         first_page = document[0]
         slide_width, slide_height = first_page.get_size()
         first_page.close()
-        slide_scale = min(1, 4032 / slide_width, 4032 / slide_height)
-        slide_width *= slide_scale
-        slide_height *= slide_scale
+        slide_scale = min(max(1, 72 / slide_width, 72 / slide_height), 4032 / slide_width, 4032 / slide_height)
+        slide_width = max(72, slide_width * slide_scale)
+        slide_height = max(72, slide_height * slide_scale)
         presentation.slide_width = Pt(slide_width)
         presentation.slide_height = Pt(slide_height)
 
@@ -57,18 +59,33 @@ def convert(input_path, output_path, *, dpi=150):
                 top = (slide_height - height * scale) / 2
                 slide = presentation.slides.add_slide(presentation.slide_layouts[6])
 
-                crop = source_page.cropbox
-                cropped = source_page.crop(crop)
-                words = cropped.extract_words(
-                    extra_attrs=["fontname", "size", "non_stroking_color", "upright"]
+                cropbox = source_page.cropbox
+                bounds = source_page.bbox
+                crop = (
+                    max(cropbox[0], bounds[0]),
+                    max(cropbox[1], bounds[1]),
+                    min(cropbox[2], bounds[2]),
+                    min(cropbox[3], bounds[3]),
                 )
-                objects = list(page.get_objects(filter=[pdfium_raw.FPDF_PAGEOBJ_TEXT]))
+                words = []
+                if source_page.rotation == 0 and crop[0] < crop[2] and crop[1] < crop[3]:
+                    words = source_page.crop(crop).extract_words(
+                        extra_attrs=["fontname", "size", "non_stroking_color", "upright"]
+                    )
+                page_objects = list(page.get_objects(max_depth=1))
+                objects = [obj for obj in page_objects if obj.type == pdfium_raw.FPDF_PAGEOBJ_TEXT]
                 editable = (
                     bool(words)
                     and bool(objects)
-                    and all(word["upright"] for word in words)
+                    and not any(obj.type == pdfium_raw.FPDF_PAGEOBJ_FORM for obj in page_objects)
+                    and all(
+                        word["upright"] and "(cid:" not in word["text"]
+                        and _color(word["non_stroking_color"]) is not None
+                        for word in words
+                    )
                     and all(
                         pdfium_raw.FPDFTextObj_GetTextRenderMode(obj) == pdfium_raw.FPDF_TEXTRENDERMODE_FILL
+                        and pdfium_raw.FPDFClipPath_CountPaths(pdfium_raw.FPDFPageObj_GetClipPath(obj)) <= 0
                         for obj in objects
                     )
                 )

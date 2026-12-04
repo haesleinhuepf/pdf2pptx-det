@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pdf2pptx-det"
+version = "0.1.0"
+description = "Convert PDF pages to PowerPoint slides"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pypdfium2>=5.15.2,<6",
+    "python-pptx>=1.0.2,<2",
+]
+
+[project.scripts]
+pdf2pptx-det = "pdf2pptx_det.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["pdf2pptx_det*"]
